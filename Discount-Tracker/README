@@ -1,0 +1,321 @@
+# Coupon Redemption Smart Contract
+
+A Clarity smart contract for the Stacks blockchain that enables merchants to create, manage, and distribute digital coupons, and allows users to redeem them for discounts.
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Features](#features)
+- [Contract Architecture](#contract-architecture)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Functions](#functions)
+- [Error Codes](#error-codes)
+
+## Overview
+This smart contract provides a decentralized coupon management system where:
+- Merchants can create coupons with percentage or flat discounts
+- Coupons have expiration dates and redemption limits
+- Users can redeem coupons only once
+- Merchants maintain full control over their coupons
+
+## Features
+
+-  **Flexible Discount Types**: Support for both percentage-based and flat amount discounts
+-  **Expiration Management**: Time-based coupon expiration using block heights
+-  **Redemption Limits**: Control maximum number of redemptions per coupon
+-  **One-time Redemption**: Each user can only redeem a coupon once
+-  **Merchant Controls**: Activate, deactivate, extend expiry, and increase redemption limits
+-  **Transparent History**: Track all redemptions with block height timestamps
+-  **Input Validation**: Comprehensive checks for all user inputs
+
+## Contract Architecture
+### Data Structures
+
+#### Maps
+1. **coupons**: Stores coupon details
+   - Key: `{ coupon-id: uint }`
+   - Value: merchant, discount info, expiry, redemption counts, status, description
+
+2. **user-redemptions**: Tracks user redemptions
+   - Key: `{ user: principal, coupon-id: uint }`
+   - Value: redeemed-at-block, discount-applied
+
+3. **merchant-coupons**: Index of coupons by merchant
+   - Key: `{ merchant: principal, index: uint }`
+   - Value: `{ coupon-id: uint }`
+
+4. **merchant-coupon-count**: Tracks number of coupons per merchant
+   - Key: `{ merchant: principal }`
+   - Value: `{ count: uint }`
+
+#### Variables
+
+- **coupon-nonce**: Auto-incrementing counter for unique coupon IDs
+
+## Installation
+### Prerequisites
+
+- [Clarinet](https://github.com/hirosystems/clarinet) installed
+- Stacks wallet for deployment
+
+### Setup
+
+1. Clone the repository:
+```bash
+git clone <repository-url>
+cd coupon-redemption-contract
+```
+
+2. Install dependencies:
+```bash
+npm install
+```
+
+3. Check the contract:
+```bash
+clarinet check
+```
+
+## Usage
+### Creating a Coupon
+
+Merchants can create coupons with either percentage or flat discounts:
+
+```clarity
+;; Create a 20% discount coupon valid for 1000 blocks with max 100 redemptions
+(contract-call? .discount-system create-coupon 
+  u20              ;; discount-percentage
+  u0               ;; discount-amount (0 for percentage-based)
+  u1000            ;; expiry-blocks
+  u100             ;; max-redemptions
+  "Summer Sale 20% Off")  ;; description
+
+;; Create a $50 flat discount coupon
+(contract-call? .discount-system create-coupon 
+  u0               ;; discount-percentage (0 for flat discount)
+  u50000000        ;; discount-amount in micro-units
+  u2000            ;; expiry-blocks
+  u50              ;; max-redemptions
+  "Holiday Special $50 Off")
+```
+
+### Redeeming a Coupon
+
+Users can redeem valid coupons:
+
+```clarity
+;; Redeem coupon #1 for a $200 purchase
+(contract-call? .discount-system redeem-coupon u1 u200000000)
+;; Returns: (ok <discount-applied>)
+```
+
+### Managing Coupons (Merchant Only)
+
+```clarity
+;; Deactivate a coupon
+(contract-call? .discount-system deactivate-coupon u1)
+
+;; Reactivate a coupon (if not expired)
+(contract-call? .discount-system reactivate-coupon u1)
+
+;; Extend expiry by 500 blocks
+(contract-call? .discount-system extend-coupon-expiry u1 u500)
+
+;; Increase max redemptions by 50
+(contract-call? .discount-system increase-max-redemptions u1 u50)
+```
+
+## Functions
+### Public Functions
+
+#### `create-coupon`
+Creates a new coupon.
+
+**Parameters:**
+- `discount-percentage` (uint): Percentage discount (0-100), use 0 for flat discount
+- `discount-amount` (uint): Flat discount amount, use 0 for percentage discount
+- `expiry-blocks` (uint): Number of blocks until expiration
+- `max-redemptions` (uint): Maximum number of times coupon can be redeemed
+- `description` (string-ascii 256): Coupon description
+
+**Returns:** `(ok coupon-id)` or error
+
+**Validations:**
+- At least one discount type must be > 0
+- Percentage must be ≤ 100
+- Max redemptions must be > 0
+- Expiry blocks must be > 0
+- Description must not be empty
+
+---
+
+#### `redeem-coupon`
+Redeems a coupon for a purchase.
+
+**Parameters:**
+- `coupon-id` (uint): ID of the coupon to redeem
+- `purchase-amount` (uint): Purchase amount in micro-units
+
+**Returns:** `(ok discount-applied)` or error
+
+**Validations:**
+- Coupon ID must be > 0
+- Purchase amount must be > 0
+- Coupon must exist and be active
+- Coupon must not be expired
+- User must not have already redeemed this coupon
+- Coupon must not have reached max redemptions
+
+---
+
+#### `deactivate-coupon`
+Deactivates a coupon (merchant only).
+
+**Parameters:**
+- `coupon-id` (uint): ID of the coupon
+
+**Returns:** `(ok true)` or error
+
+**Authorization:** Only the merchant who created the coupon
+
+---
+
+#### `reactivate-coupon`
+Reactivates a deactivated coupon (merchant only).
+
+**Parameters:**
+- `coupon-id` (uint): ID of the coupon
+
+**Returns:** `(ok true)` or error
+
+**Authorization:** Only the merchant who created the coupon
+
+**Additional Validation:** Coupon must not be expired
+
+---
+
+#### `extend-coupon-expiry`
+Extends the expiration of a coupon (merchant only).
+
+**Parameters:**
+- `coupon-id` (uint): ID of the coupon
+- `additional-blocks` (uint): Number of blocks to add to expiry
+
+**Returns:** `(ok new-expiry-block)` or error
+
+**Authorization:** Only the merchant who created the coupon
+
+---
+
+#### `increase-max-redemptions`
+Increases the maximum redemption limit (merchant only).
+
+**Parameters:**
+- `coupon-id` (uint): ID of the coupon
+- `additional-redemptions` (uint): Number to add to max redemptions
+
+**Returns:** `(ok new-max)` or error
+
+**Authorization:** Only the merchant who created the coupon
+
+---
+
+### Read-Only Functions
+
+#### `get-coupon`
+Retrieves coupon details.
+
+**Parameters:**
+- `coupon-id` (uint): ID of the coupon
+
+**Returns:** `(ok (some coupon-data))` or `(ok none)`
+
+---
+
+#### `get-user-redemption`
+Gets redemption details for a specific user and coupon.
+
+**Parameters:**
+- `user` (principal): User address
+- `coupon-id` (uint): ID of the coupon
+
+**Returns:** `(ok (some redemption-data))` or `(ok none)`
+
+---
+
+#### `has-user-redeemed`
+Checks if a user has redeemed a specific coupon.
+
+**Parameters:**
+- `user` (principal): User address
+- `coupon-id` (uint): ID of the coupon
+
+**Returns:** `(ok true)` or `(ok false)`
+
+---
+
+#### `is-coupon-valid`
+Checks if a coupon is currently valid for redemption.
+
+**Parameters:**
+- `coupon-id` (uint): ID of the coupon
+
+**Returns:** `(ok true)` if valid, `(ok false)` otherwise
+
+**Validity Criteria:**
+- Coupon is active
+- Not expired
+- Has not reached max redemptions
+
+---
+
+#### `get-merchant-coupon-count`
+Gets the total number of coupons created by a merchant.
+
+**Parameters:**
+- `merchant` (principal): Merchant address
+
+**Returns:** `(ok count)`
+
+---
+
+#### `get-merchant-coupon-at-index`
+Gets a coupon ID at a specific index for a merchant.
+
+**Parameters:**
+- `merchant` (principal): Merchant address
+- `index` (uint): Index position
+
+**Returns:** `(ok (some {coupon-id}))` or `(ok none)`
+
+---
+
+#### `calculate-discount`
+Calculates the discount amount for a given coupon and purchase.
+
+**Parameters:**
+- `coupon-id` (uint): ID of the coupon
+- `purchase-amount` (uint): Purchase amount
+
+**Returns:** `(ok discount-amount)` or error
+
+**Logic:**
+- If percentage discount > 0, calculates percentage of purchase amount
+- Otherwise, uses flat discount amount
+- Caps discount at purchase amount (no negative final price)
+
+---
+
+## Error Codes
+
+| Error Code | Constant | Description |
+|------------|----------|-------------|
+| u100 | `err-owner-only` | Operation requires contract owner |
+| u101 | `err-not-found` | Coupon not found |
+| u102 | `err-already-redeemed` | User has already redeemed this coupon |
+| u103 | `err-expired` | Coupon has expired |
+| u104 | `err-not-authorized` | User is not authorized for this operation |
+| u105 | `err-invalid-amount` | Invalid amount or parameter value |
+| u106 | `err-max-redemptions` | Maximum redemptions reached |
+| u107 | `err-already-exists` | Resource already exists |
